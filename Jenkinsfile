@@ -1,42 +1,77 @@
 pipeline {
-  agent any
+    agent any
 
-  stages {
-    stage('Validate static site') {
-      steps {
-        sh '''
-          test -f index.html
-          test -f styles.css
-          test -f script.js
-          test -f Dockerfile
-        '''
-      }
+    environment {
+        IMAGE_NAME = 'string-theory-guitars'
+        IMAGE_TAG = "${BUILD_NUMBER}"
     }
 
-    stage('Trivy filesystem scan') {
-      steps {
-        sh '''
-          trivy fs \
-            --scanners vuln,secret,misconfig \
-            --severity HIGH,CRITICAL \
-            --exit-code 1 \
-            .
-        '''
-      }
-    }
+    stages {
 
-    stage('Build Docker image') {
-      steps {
-        script {
-          app = docker.build("horizon-institute:${env.BUILD_NUMBER}")
+        stage('Install') {
+            steps {
+                script {
+                    if (isUnix()) {
+                        sh 'npm install'
+                    } else {
+                        bat 'npm install'
+                    }
+                }
+            }
         }
-      }
+
+        stage('Test') {
+            steps {
+                script {
+                    if (isUnix()) {
+                        sh 'npm test'
+                    } else {
+                        bat 'npm test'
+                    }
+                }
+            }
+        }
+
+        stage('Build image') {
+            steps {
+                script {
+                    if (isUnix()) {
+                        sh 'docker build -t $IMAGE_NAME:$IMAGE_TAG .'
+                    } else {
+                        bat 'docker build -t %IMAGE_NAME%:%IMAGE_TAG% .'
+                    }
+                }
+            }
+        }
+
+        stage('Trivy scan') {
+            steps {
+                script {
+                    if (isUnix()) {
+                        sh 'trivy image --severity HIGH,CRITICAL --exit-code 1 --no-progress $IMAGE_NAME:$IMAGE_TAG'
+                    } else {
+                        bat 'trivy image --severity HIGH,CRITICAL --exit-code 1 --no-progress %IMAGE_NAME%:%IMAGE_TAG%'
+                    }
+                }
+            }
+        }
+
+        stage('Deploy') {
+            steps {
+                script {
+                    if (isUnix()) {
+                        sh 'docker compose up -d --build --remove-orphans'
+                    } else {
+                        bat 'docker compose up -d --build --remove-orphans'
+                    }
+                }
+            }
+        }
     }
 
-    stage('Smoke test') {
-      steps {
-        sh 'docker run --rm --entrypoint /bin/sh horizon-institute:${BUILD_NUMBER} -c "test -f /usr/share/nginx/html/index.html"'
-      }
+    post {
+        always {
+            cleanWs()
+        }
     }
-  }
 }
